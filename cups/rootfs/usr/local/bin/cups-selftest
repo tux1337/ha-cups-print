@@ -96,7 +96,8 @@ for queue in "${queues[@]}"; do
         announced=true
         grep "rp=printers/${queue}\"" "${WORKDIR}/mdns" | grep -q '"URF=' && airprint=true
     fi
-    dnssd_name="$(timeout 20 ipptool -T 10 "ipp://localhost:631/printers/${queue}" \
+    # -t: test report with "name (type) = value" lines; the default is a table.
+    dnssd_name="$(timeout 20 ipptool -t -T 10 "ipp://localhost:631/printers/${queue}" \
         /usr/local/share/cups-selftest/dnssd.test 2> /dev/null \
         | sed -n -E 's/^ *printer-dns-sd-name \(name[A-Za-z]*\) = //p' | head -n 1)"
 

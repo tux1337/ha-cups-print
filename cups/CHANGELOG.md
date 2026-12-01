@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.5
+
+- Self-test: call `ipptool` with `-t`. Without it ipptool prints a table, the
+  DNS-SD name was never found and every shared queue counted as unregistered.
+
 ## 2.0.4
 
 - Self-test no longer reports a false Bonjour error. With `enable-reflector=yes`
