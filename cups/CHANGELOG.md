@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.6
+
+- Watchdog: with *Watchdog* switched on, the Supervisor restarts the app when
+  port 631 stops answering or the container stops unexpectedly.
+
 ## 2.0.5
 
 - Self-test: call `ipptool` with `-t`. Without it ipptool prints a table, the
