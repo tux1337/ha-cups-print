@@ -163,13 +163,14 @@ restart_services() {
     wait_for_cups || bashio::log.warning "CUPS did not come back within two minutes"
 }
 
-# run_selftest [simulate-failure] -> prints only "ok" or "error". The self-test's
-# own log lines go to stderr, which is the app log as well; on stdout they would
-# end up in the caller's $(...) and no result would ever read "ok".
+# run_selftest [1 = simulate a failure] -> prints only "ok" or "error". The
+# self-test's own log lines go to stderr, which is the app log as well; on stdout
+# they would end up in the caller's $(...) and no result would ever read "ok".
 run_selftest() {
-    local started state
+    local started state args=()
     started="$(date +%s)"
-    SELFTEST_FORCE_FAIL="${1:-0}" /usr/local/bin/cups-selftest >&2
+    [ "${1:-0}" = "1" ] && args=(--simulate-failure)
+    /usr/local/bin/cups-selftest "${args[@]}" >&2
     # A self-test that died before writing would leave the previous result behind.
     if [ "$(stat -c %Y "${SELFTEST_RESULT}" 2> /dev/null || echo 0)" -lt "${started}" ]; then
         echo error
@@ -246,7 +247,8 @@ daily_run() {
     result="$(run_selftest "${simulate}")"
     state_set last_changes "$(jq -Rs 'split("\n") | map(select(length > 0))' <<< "${changes}")"
 
-    if [ "${result}" = "ok" ] && [ "${upgrade_rc}" -eq 0 ]; then
+    # The rollback test always takes the rollback path and never becomes a good state.
+    if [ "${simulate}" -eq 0 ] && [ "${result}" = "ok" ] && [ "${upgrade_rc}" -eq 0 ]; then
         save_good
         state_set last_result "$(json_string "updated ${count} packages")"
         bashio::log.info "Self-test ok, this is the new last good state"

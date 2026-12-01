@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.1
+
+- Rollback test: the simulated failure now reaches the self-test. It was passed as
+  an environment variable, which `with-contenv` discards; the test therefore ran
+  as a normal update and never rolled back. It is an argument now, and the
+  rollback test always takes the rollback path.
+
 ## 2.1.0
 
 - **Package updates by the app itself**, daily at `update_time` (default 03:00),

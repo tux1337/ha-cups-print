@@ -152,7 +152,9 @@ for queue in "${queues[@]}"; do
                rendered_bytes: $rendered, note: $note}]' <<< "${queues_json}")"
 done
 
-if [ "${SELFTEST_FORCE_FAIL:-0}" = "1" ]; then
+# cups-updater passes this for its rollback test. An argument, not a variable:
+# with-contenv replaces the environment with the container's.
+if [ "${1:-}" = "--simulate-failure" ]; then
     problems+=("simulated failure (rollback test)")
 fi
 
