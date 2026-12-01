@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.1
+
+- Fix the self-test ending silently: bashio enables errexit, and the expected
+  timeout of the Bonjour lookup stopped the script before it reported anything.
+
 ## 2.0.0
 
 - First release in this repository.

@@ -7,6 +7,12 @@
 #   - the queue is announced via Bonjour/AirPrint
 # The result is published to Home Assistant as sensor.cups_selftest.
 
+# bashio switches on errexit, nounset and pipefail. This script expects failing
+# commands (grep without a match, avahi-browse ended by timeout, a broken driver)
+# and records them, so these options would end it silently halfway.
+set +o errexit +o errtrace +o nounset +o pipefail
+shopt -u inherit_errexit 2> /dev/null
+
 readonly ENTITY="sensor.cups_selftest"
 readonly WORKDIR="$(mktemp -d)"
 trap 'rm -rf "${WORKDIR}"' EXIT
