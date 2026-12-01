@@ -1,0 +1,12 @@
+# Asks CUPS under which name it registered a queue with Bonjour (DNS-SD).
+{
+    NAME "DNS-SD registration"
+    OPERATION Get-Printer-Attributes
+    GROUP operation-attributes-tag
+    ATTR charset attributes-charset utf-8
+    ATTR naturalLanguage attributes-natural-language en
+    ATTR uri printer-uri $uri
+    ATTR keyword requested-attributes printer-dns-sd-name
+    STATUS successful-ok
+    DISPLAY printer-dns-sd-name
+}

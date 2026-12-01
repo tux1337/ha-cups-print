@@ -16,6 +16,7 @@ RUN apt-get update \
         colord \
         cups \
         cups-filters \
+        cups-ipp-utils \
         dbus \
         gnupg \
         hp-ppd \

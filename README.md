@@ -103,7 +103,7 @@ After every start, the app checks every queue without printing anything:
 | Scheduler | CUPS is running |
 | Queue | enabled and accepting jobs |
 | Driver | a test page renders through the queue's PPD filters into printer data, written to a temporary file |
-| Bonjour | shared queues are announced, and whether the announcement carries the AirPrint `URF` key |
+| Bonjour | shared queues are announced; while Avahi runs as a reflector (it then ignores its own host's answers), CUPS is asked for the queue's registered DNS-SD name instead |
 
 The result is published as **`sensor.cups_selftest`**, with the state `ok` or `error`. The attributes
 hold the details for each queue and the CUPS, HPLIP and Debian versions. Restart the app every night
@@ -194,8 +194,8 @@ CUPS only accepts host names it knows. Use the IP address, or add `ServerAlias *
 <details>
 <summary><b>The printer does not show up on the iPhone</b></summary>
 
-Look at the attributes of `sensor.cups_selftest`. The queue must be `shared` and `announced`, and
-`airprint_urf` shows whether the announcement carries the AirPrint key. Bonjour does not cross
+Look at the attributes of `sensor.cups_selftest`: the queue must be `shared`, and `bonjour` must
+read `announced` or `registered with Avahi`. Bonjour does not cross
 VLANs or VPNs unless your network forwards mDNS.
 </details>
 

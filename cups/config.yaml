@@ -1,5 +1,5 @@
 name: CUPS print server
-version: "2.0.3"
+version: "2.0.4"
 slug: cups
 description: CUPS print server with AirPrint and a broad free driver set (HPLIP, Gutenprint, foo2zjs, ...)
 url: https://github.com/tux1337/ha-apps/tree/main/cups

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.4
+
+- Self-test no longer reports a false Bonjour error. With `enable-reflector=yes`
+  Avahi does not cache answers from its own host, so the lookup inside the app
+  can never see the app's own announcements. In that case the test asks CUPS for
+  the queue's `printer-dns-sd-name` (via `ipptool`, new package `cups-ipp-utils`).
+- Per-queue attributes: `bonjour` (`announced`, `registered with Avahi ...`,
+  `missing`, `not shared`), `dns_sd_name`, `seen_in_lookup`, `airprint_urf_seen`.
+
 ## 2.0.3
 
 - Self-test diagnostics: `mdns_service_types` (all service types Avahi sees),

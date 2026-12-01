@@ -73,6 +73,12 @@ mdns_types="$(timeout 20 stdbuf -oL avahi-browse --all --parsable --terminate 2>
 cups_settings="$(cupsctl 2> /dev/null | grep -E '^_(share_printers|remote_any|remote_admin)=' | paste -sd ' ' -)"
 cups_log="$(tail -n 8 /var/log/cups/error_log 2> /dev/null | cut -c1-200 | paste -sd '|' -)"
 
+# With enable-reflector=yes Avahi does not cache answers that come from this host
+# (avahi-core/server.c, handle_response_packet), so the lookup above never sees
+# our own announcements. CUPS is then asked whether it registered the queue.
+reflector=false
+grep -q '^enable-reflector=yes' /etc/avahi/avahi-daemon.conf && reflector=true
+
 for queue in "${queues[@]}"; do
     case "$(lpstat -p "${queue}" 2> /dev/null | head -n 1)" in
         *disabled*) state="disabled" ;;
@@ -90,6 +96,9 @@ for queue in "${queues[@]}"; do
         announced=true
         grep "rp=printers/${queue}\"" "${WORKDIR}/mdns" | grep -q '"URF=' && airprint=true
     fi
+    dnssd_name="$(timeout 20 ipptool -T 10 "ipp://localhost:631/printers/${queue}" \
+        /usr/local/share/cups-selftest/dnssd.test 2> /dev/null \
+        | sed -n -E 's/^ *printer-dns-sd-name \(name[A-Za-z]*\) = //p' | head -n 1)"
 
     rendered=0
     note=""
@@ -115,8 +124,16 @@ for queue in "${queues[@]}"; do
 
     [ "${accepting}" = true ] || problems+=("${queue}: not accepting jobs")
     [ "${state}" = "disabled" ] && problems+=("${queue}: disabled")
-    if [ "${shared}" = true ] && [ "${announced}" = false ]; then
-        problems+=("${queue}: shared but not announced via Bonjour")
+    bonjour="not shared"
+    if [ "${shared}" = true ]; then
+        if [ "${announced}" = true ]; then
+            bonjour="announced"
+        elif [ "${reflector}" = true ] && [ -n "${dnssd_name}" ]; then
+            bonjour="registered with Avahi (not visible from inside while Avahi reflects)"
+        else
+            bonjour="missing"
+            problems+=("${queue}: shared but not registered with Bonjour")
+        fi
     fi
 
     queues_json="$(jq -c \
@@ -124,8 +141,10 @@ for queue in "${queues[@]}"; do
         --argjson accepting "${accepting}" --argjson shared "${shared}" \
         --argjson announced "${announced}" --argjson airprint "${airprint}" \
         --argjson rendered "${rendered:-0}" --arg note "${note}" \
+        --arg bonjour "${bonjour}" --arg dnssd "${dnssd_name}" \
         '. + [{name: $name, state: $state, accepting: $accepting, shared: $shared,
-               announced: $announced, airprint_urf: $airprint,
+               bonjour: $bonjour, dns_sd_name: $dnssd,
+               seen_in_lookup: $announced, airprint_urf_seen: $airprint,
                rendered_bytes: $rendered, note: $note}]' <<< "${queues_json}")"
 done
 
