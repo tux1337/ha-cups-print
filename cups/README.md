@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/tux1337/ha-apps/main/cups/logo.png" alt="CUPS print server" width="360">
+  <img src="https://raw.githubusercontent.com/tux1337/ha-cups-print/main/cups/logo.png" alt="HA-Cups-Print" width="360">
 </p>
 
 Turns any printer on your network into an **AirPrint and IPP printer**, for iPhone, iPad, Mac,

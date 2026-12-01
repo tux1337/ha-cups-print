@@ -1,5 +1,5 @@
 blueprint:
-  name: CUPS print server - nightly restart and self-test alerts
+  name: HA-Cups-Print - nightly restart and self-test alerts
   description: >-
     Restarts the CUPS print server app every night, which also runs its
     self-test, and runs your notification when the self-test reports a
@@ -7,12 +7,12 @@ blueprint:
     because the app did not start after an update. The text of the alert is
     available to your notification as `{{ message }}`.
   domain: automation
-  source_url: https://github.com/tux1337/ha-apps/blob/main/blueprints/automation/cups_selftest.yaml
+  source_url: https://github.com/tux1337/ha-cups-print/blob/main/blueprints/automation/cups_selftest.yaml
   input:
     app:
       name: App
       description: Slug of the CUPS print server app.
-      default: 90aeb281_cups
+      default: 5c7d2ea6_cups
       selector:
         text: {}
     restart_time:
