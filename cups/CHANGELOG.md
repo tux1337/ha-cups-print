@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.3
+
+- Self-test diagnostics: `mdns_service_types` (all service types Avahi sees),
+  `cups_settings` (sharing settings from `cupsctl`) and `cups_log` (latest lines
+  of the CUPS error log).
+
 ## 2.0.2
 
 - Self-test: the Bonjour lookup now ends on its own and writes line by line.

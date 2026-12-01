@@ -66,6 +66,13 @@ mdns_seen="$(grep '^=' "${WORKDIR}/mdns" | cut -d';' -f4 | sort -u \
     | sed -E 's/\\032/ /g; s/\\064/@/g; s/\\046/\&/g' | paste -sd ',' -)"
 mdns_error="$(tr '\n' ' ' < "${WORKDIR}/mdns.err")"
 
+# Diagnostics: every service type Avahi sees on the network (shows whether the
+# lookup itself works), CUPS' own sharing settings and its latest log lines.
+mdns_types="$(timeout 20 stdbuf -oL avahi-browse --all --parsable --terminate 2> /dev/null \
+    | cut -d';' -f5 | sort -u | paste -sd ',' -)"
+cups_settings="$(cupsctl 2> /dev/null | grep -E '^_(share_printers|remote_any|remote_admin)=' | paste -sd ' ' -)"
+cups_log="$(tail -n 8 /var/log/cups/error_log 2> /dev/null | cut -c1-200 | paste -sd '|' -)"
+
 for queue in "${queues[@]}"; do
     case "$(lpstat -p "${queue}" 2> /dev/null | head -n 1)" in
         *disabled*) state="disabled" ;;
@@ -142,11 +149,13 @@ payload="$(jq -n -c \
     --arg debian "$(cat /etc/debian_version 2> /dev/null)" \
     --arg checked "$(date -Iseconds)" \
     --arg mdns_seen "${mdns_seen}" --arg mdns_error "${mdns_error}" \
+    --arg mdns_types "${mdns_types}" --arg cups_settings "${cups_settings}" --arg cups_log "${cups_log}" \
     '{state: $state, attributes: {
         friendly_name: "CUPS self-test", icon: $icon, problems: $problems,
         queues: $queues, app_version: $app, cups_version: $cups,
         hplip_version: $hplip, debian_version: $debian, checked_at: $checked,
-        mdns_ipp_services: $mdns_seen, mdns_error: $mdns_error}}')"
+        mdns_ipp_services: $mdns_seen, mdns_error: $mdns_error,
+        mdns_service_types: $mdns_types, cups_settings: $cups_settings, cups_log: $cups_log}}')"
 
 for _ in $(seq 1 10); do
     if curl -s -f -o /dev/null -X POST \
