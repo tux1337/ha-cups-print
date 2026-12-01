@@ -1,0 +1,133 @@
+#!/usr/bin/with-contenv bashio
+# shellcheck shell=bash
+# Checks every printer queue without printing anything:
+#   - the scheduler is running, the queue is enabled and accepts jobs
+#   - a test page renders through the queue's driver (PPD filters) into printer data
+#     that is written to a temporary file, never sent to the printer
+#   - the queue is announced via Bonjour/AirPrint
+# The result is published to Home Assistant as sensor.cups_selftest.
+
+readonly ENTITY="sensor.cups_selftest"
+readonly WORKDIR="$(mktemp -d)"
+trap 'rm -rf "${WORKDIR}"' EXIT
+
+problems=()
+queues_json="[]"
+
+for _ in $(seq 1 60); do
+    lpstat -r 2> /dev/null | grep -q "is running" && break
+    sleep 1
+done
+if ! lpstat -r 2> /dev/null | grep -q "is running"; then
+    problems+=("scheduler not running")
+fi
+
+# Give Avahi a moment to publish the queues after CUPS came up.
+sleep 10
+
+testpage=""
+for candidate in /usr/share/cups/data/default-testpage.pdf /usr/share/cups/data/testprint; do
+    if [ -f "${candidate}" ]; then
+        testpage="${candidate}"
+        break
+    fi
+done
+
+timeout 15 avahi-browse --resolve --parsable _ipp._tcp > "${WORKDIR}/mdns" 2> /dev/null
+
+mapfile -t queues < <(sed -n -E 's/^<(Default)?Printer ([^>]+)>$/\2/p' /etc/cups/printers.conf 2> /dev/null)
+if [ "${#queues[@]}" -eq 0 ]; then
+    problems+=("no printer configured")
+fi
+
+for queue in "${queues[@]}"; do
+    case "$(lpstat -p "${queue}" 2> /dev/null | head -n 1)" in
+        *disabled*) state="disabled" ;;
+        *"is idle"*) state="idle" ;;
+        *"now printing"*) state="printing" ;;
+        *) state="unknown" ;;
+    esac
+    accepting=false
+    lpstat -a "${queue}" 2> /dev/null | grep -q "accepting requests" && accepting=true
+    shared=false
+    lpoptions -p "${queue}" 2> /dev/null | grep -q "printer-is-shared=true" && shared=true
+    announced=false
+    airprint=false
+    if grep -q "rp=printers/${queue}\"" "${WORKDIR}/mdns"; then
+        announced=true
+        grep "rp=printers/${queue}\"" "${WORKDIR}/mdns" | grep -q '"URF=' && airprint=true
+    fi
+
+    rendered=0
+    note=""
+    ppd="/etc/cups/ppd/${queue}.ppd"
+    if [ ! -f "${ppd}" ]; then
+        note="no PPD (driverless or raw queue), not rendered"
+    elif [ -z "${testpage}" ]; then
+        note="no test page found"
+        problems+=("${queue}: ${note}")
+    else
+        timeout 180 cupsfilter -p "${ppd}" -m printer/foo -e "${testpage}" \
+            > "${WORKDIR}/out" 2> "${WORKDIR}/err"
+        code=$?
+        rendered="$(stat -c %s "${WORKDIR}/out")"
+        if [ "${code}" -ne 0 ]; then
+            note="driver failed (exit ${code}): $(grep -v -E '^(DEBUG|INFO)' "${WORKDIR}/err" | tail -n 3 | tr '\n' ' ')"
+            problems+=("${queue}: ${note}")
+        elif [ "${rendered}" -lt 1000 ]; then
+            note="driver output suspiciously small"
+            problems+=("${queue}: ${note}")
+        fi
+    fi
+
+    [ "${accepting}" = true ] || problems+=("${queue}: not accepting jobs")
+    [ "${state}" = "disabled" ] && problems+=("${queue}: disabled")
+    if [ "${shared}" = true ] && [ "${announced}" = false ]; then
+        problems+=("${queue}: shared but not announced via Bonjour")
+    fi
+
+    queues_json="$(jq -c \
+        --arg name "${queue}" --arg state "${state}" \
+        --argjson accepting "${accepting}" --argjson shared "${shared}" \
+        --argjson announced "${announced}" --argjson airprint "${airprint}" \
+        --argjson rendered "${rendered:-0}" --arg note "${note}" \
+        '. + [{name: $name, state: $state, accepting: $accepting, shared: $shared,
+               announced: $announced, airprint_urf: $airprint,
+               rendered_bytes: $rendered, note: $note}]' <<< "${queues_json}")"
+done
+
+if [ "${#problems[@]}" -eq 0 ]; then
+    result="ok"
+    icon="mdi:printer-check"
+    bashio::log.info "Self-test ok: ${queues_json}"
+else
+    result="error"
+    icon="mdi:printer-alert"
+    bashio::log.error "Self-test failed: ${problems[*]}"
+fi
+
+payload="$(jq -n -c \
+    --arg state "${result}" --arg icon "${icon}" \
+    --argjson queues "${queues_json}" \
+    --arg problems "$(printf '%s; ' "${problems[@]}" | sed 's/; $//')" \
+    --arg app "${CUPS_APP_VERSION:-unknown}" \
+    --arg cups "$(dpkg-query -W -f='${Version}' cups 2> /dev/null)" \
+    --arg hplip "$(dpkg-query -W -f='${Version}' hplip 2> /dev/null)" \
+    --arg debian "$(cat /etc/debian_version 2> /dev/null)" \
+    --arg checked "$(date -Iseconds)" \
+    '{state: $state, attributes: {
+        friendly_name: "CUPS self-test", icon: $icon, problems: $problems,
+        queues: $queues, app_version: $app, cups_version: $cups,
+        hplip_version: $hplip, debian_version: $debian, checked_at: $checked}}')"
+
+for _ in $(seq 1 10); do
+    if curl -s -f -o /dev/null -X POST \
+        -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" \
+        -H "Content-Type: application/json" \
+        -d "${payload}" \
+        "http://supervisor/core/api/states/${ENTITY}"; then
+        exit 0
+    fi
+    sleep 30
+done
+bashio::log.warning "Could not publish ${ENTITY} to Home Assistant"

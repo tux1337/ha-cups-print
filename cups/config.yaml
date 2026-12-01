@@ -1,0 +1,24 @@
+name: CUPS print server
+version: "2.0.0"
+slug: cups
+description: CUPS print server with AirPrint and a broad free driver set (HPLIP, Gutenprint, foo2zjs, ...)
+url: https://github.com/tux1337/ha-apps/tree/main/cups
+arch:
+  - aarch64
+  - amd64
+init: false
+host_network: true
+usb: true
+homeassistant_api: true
+ports:
+  631/tcp: 631
+  631/udp: 631
+ports_description:
+  631/tcp: IPP, AirPrint and the CUPS web interface
+  631/udp: Legacy CUPS browsing
+map:
+  - addon_config:rw
+options: {}
+schema:
+  admin_password: password?
+  mdns_hostname: match(^[A-Za-z0-9][A-Za-z0-9-]{0,62}$)?

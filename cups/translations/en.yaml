@@ -1,0 +1,12 @@
+configuration:
+  admin_password:
+    name: Administrator password
+    description: >-
+      Password of the CUPS user "print" for the administration pages
+      (adding and changing printers). Without it the administration is locked.
+  mdns_hostname:
+    name: mDNS host name
+    description: >-
+      Optional fixed Bonjour host name. Printers are announced as
+      "<printer> @ <host name>". Set it to keep the name AirPrint devices
+      already know, for example after moving from another CUPS app.

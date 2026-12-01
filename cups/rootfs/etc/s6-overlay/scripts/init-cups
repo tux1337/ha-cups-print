@@ -1,0 +1,39 @@
+#!/usr/bin/with-contenv bashio
+# shellcheck shell=bash
+# Runs once per container start, before D-Bus, Avahi and CUPS.
+
+readonly OPTIONS=/data/options.json
+readonly AVAHI_CONF=/etc/avahi/avahi-daemon.conf
+
+# Printers, PPDs and certificates live in /config/cups so that they survive
+# updates. The image's /etc/cups only seeds a fresh installation.
+if [ ! -d /config/cups ]; then
+    bashio::log.info "No configuration yet, copying the defaults to /config/cups"
+    cp -a /etc/cups /config/cups
+fi
+if [ ! -L /etc/cups ]; then
+    rm -rf /etc/cups
+    ln -s /config/cups /etc/cups
+fi
+
+password="$(jq -r '.admin_password // empty' "${OPTIONS}")"
+if [ -n "${password}" ]; then
+    printf 'print:%s\n' "${password}" | chpasswd
+    bashio::log.info "Administrator \"print\" is enabled"
+else
+    passwd --lock print > /dev/null
+    bashio::log.warning "admin_password is not set, the CUPS administration is locked"
+fi
+
+# A fixed mDNS host name keeps the AirPrint name ("<printer> @ <host>") stable,
+# for example after moving from another app with a different container name.
+hostname="$(jq -r '.mdns_hostname // empty' "${OPTIONS}")"
+if [ -n "${hostname}" ]; then
+    sed -i -E "s/^#?host-name=.*/host-name=${hostname}/" "${AVAHI_CONF}"
+    bashio::log.info "mDNS host name: ${hostname}"
+else
+    sed -i -E "s/^#?host-name=.*/#host-name=/" "${AVAHI_CONF}"
+fi
+
+mkdir -p /run/dbus /run/avahi-daemon
+rm -f /run/dbus/pid /run/avahi-daemon/pid

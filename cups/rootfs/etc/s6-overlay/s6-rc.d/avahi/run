@@ -1,0 +1,7 @@
+#!/usr/bin/with-contenv bashio
+# shellcheck shell=bash
+until [ -S /run/dbus/system_bus_socket ]; do
+    sleep 1
+done
+bashio::log.info "Starting Avahi"
+exec avahi-daemon
