@@ -39,12 +39,32 @@ for candidate in /usr/share/cups/data/default-testpage.pdf /usr/share/cups/data/
     fi
 done
 
-timeout 15 avahi-browse --resolve --parsable _ipp._tcp > "${WORKDIR}/mdns" 2> /dev/null
+# --terminate ends the lookup on its own once every service is resolved. Killing
+# avahi-browse instead loses its block-buffered output when it writes to a file.
+browse_mdns() {
+    timeout 30 stdbuf -oL avahi-browse --resolve --parsable --terminate _ipp._tcp \
+        > "${WORKDIR}/mdns" 2> "${WORKDIR}/mdns.err"
+}
 
 mapfile -t queues < <(sed -n -E 's/^<(Default)?Printer ([^>]+)>$/\2/p' /etc/cups/printers.conf 2> /dev/null)
 if [ "${#queues[@]}" -eq 0 ]; then
     problems+=("no printer configured")
 fi
+
+# Announcements can take a few seconds after CUPS came up; look up to three times.
+for attempt in 1 2 3; do
+    browse_mdns
+    missing=0
+    for queue in "${queues[@]}"; do
+        grep -q "rp=printers/${queue}\"" "${WORKDIR}/mdns" || missing=1
+    done
+    [ "${missing}" -eq 0 ] && break
+    [ "${attempt}" -lt 3 ] && sleep 10
+done
+# What the lookup saw, for the attributes: decoded service names of all IPP printers.
+mdns_seen="$(grep '^=' "${WORKDIR}/mdns" | cut -d';' -f4 | sort -u \
+    | sed -E 's/\\032/ /g; s/\\064/@/g; s/\\046/\&/g' | paste -sd ',' -)"
+mdns_error="$(tr '\n' ' ' < "${WORKDIR}/mdns.err")"
 
 for queue in "${queues[@]}"; do
     case "$(lpstat -p "${queue}" 2> /dev/null | head -n 1)" in
@@ -121,10 +141,12 @@ payload="$(jq -n -c \
     --arg hplip "$(dpkg-query -W -f='${Version}' hplip 2> /dev/null)" \
     --arg debian "$(cat /etc/debian_version 2> /dev/null)" \
     --arg checked "$(date -Iseconds)" \
+    --arg mdns_seen "${mdns_seen}" --arg mdns_error "${mdns_error}" \
     '{state: $state, attributes: {
         friendly_name: "CUPS self-test", icon: $icon, problems: $problems,
         queues: $queues, app_version: $app, cups_version: $cups,
-        hplip_version: $hplip, debian_version: $debian, checked_at: $checked}}')"
+        hplip_version: $hplip, debian_version: $debian, checked_at: $checked,
+        mdns_ipp_services: $mdns_seen, mdns_error: $mdns_error}}')"
 
 for _ in $(seq 1 10); do
     if curl -s -f -o /dev/null -X POST \
