@@ -3,5 +3,6 @@
 until [ -S /run/dbus/system_bus_socket ]; do
     sleep 1
 done
+rm -f /run/avahi-daemon/pid
 bashio::log.info "Starting Avahi"
 exec avahi-daemon

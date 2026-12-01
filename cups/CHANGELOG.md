@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.1.0
+
+- **Package updates by the app itself**, daily at `update_time` (default 03:00),
+  within the Debian release of the image. CUPS, Avahi and D-Bus restart for a few
+  seconds when packages changed.
+- **Last good state**: after an update that passes the self-test, the app keeps
+  the package files that differ from its image and restores them at every start.
+- **Rollback**: an update that fails the self-test is undone by a restart of the
+  app; updates pause for 7 days; notifications before and after.
+- **Watchdog** switched on by the app at its first start.
+- **Notifications** in Home Assistant and optionally as a push (`notify_service`,
+  `notify_title`).
+- Self-test runs daily and at every start, also without a restart from outside.
+  After a restart of Home Assistant the app publishes its last result again.
+  New attribute `updates`.
+- Options `package_updates`, `update_time`, `notify_service`, `notify_title`.
+- The base image is pinned in the `FROM` line, so Dependabot can propose new versions.
+
 ## 2.0.6
 
 - Watchdog: with *Watchdog* switched on, the Supervisor restarts the app when

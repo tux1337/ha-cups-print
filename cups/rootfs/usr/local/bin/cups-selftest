@@ -5,7 +5,8 @@
 #   - a test page renders through the queue's driver (PPD filters) into printer data
 #     that is written to a temporary file, never sent to the printer
 #   - the queue is announced via Bonjour/AirPrint
-# The result is published to Home Assistant as sensor.cups_selftest.
+# The result is written to /data/selftest.json and published to Home Assistant as
+# sensor.cups_selftest. cups-updater runs it at every start and once a day.
 
 # bashio switches on errexit, nounset and pipefail. This script expects failing
 # commands (grep without a match, avahi-browse ended by timeout, a broken driver)
@@ -13,7 +14,9 @@
 set +o errexit +o errtrace +o nounset +o pipefail
 shopt -u inherit_errexit 2> /dev/null
 
-readonly ENTITY="sensor.cups_selftest"
+# shellcheck source=/dev/null
+source /usr/local/lib/ha-cups-print/common.sh
+
 readonly WORKDIR="$(mktemp -d)"
 trap 'rm -rf "${WORKDIR}"' EXIT
 
@@ -149,6 +152,20 @@ for queue in "${queues[@]}"; do
                rendered_bytes: $rendered, note: $note}]' <<< "${queues_json}")"
 done
 
+if [ "${SELFTEST_FORCE_FAIL:-0}" = "1" ]; then
+    problems+=("simulated failure (rollback test)")
+fi
+
+# What the updater did, for the attributes.
+updates_json="$(jq -c --arg enabled "$(option package_updates)" \
+    --arg built "$(cat /usr/local/share/ha-cups-print/image-built 2> /dev/null)" \
+    '{package_updates: ($enabled != "false"), image_built: $built,
+      last_run, last_result, last_changes, paused_until, good_packages, good_since}
+     | with_entries(select(.value != null))' /data/updater/state.json 2> /dev/null)"
+[ -n "${updates_json}" ] || updates_json="$(jq -n -c --arg enabled "$(option package_updates)" \
+    --arg built "$(cat /usr/local/share/ha-cups-print/image-built 2> /dev/null)" \
+    '{package_updates: ($enabled != "false"), image_built: $built}')"
+
 if [ "${#problems[@]}" -eq 0 ]; then
     result="ok"
     icon="mdi:printer-check"
@@ -170,21 +187,19 @@ payload="$(jq -n -c \
     --arg checked "$(date -Iseconds)" \
     --arg mdns_seen "${mdns_seen}" --arg mdns_error "${mdns_error}" \
     --arg mdns_types "${mdns_types}" --arg cups_settings "${cups_settings}" --arg cups_log "${cups_log}" \
+    --argjson updates "${updates_json}" \
     '{state: $state, attributes: {
         friendly_name: "CUPS self-test", icon: $icon, problems: $problems,
         queues: $queues, app_version: $app, cups_version: $cups,
         hplip_version: $hplip, debian_version: $debian, checked_at: $checked,
         mdns_ipp_services: $mdns_seen, mdns_error: $mdns_error,
-        mdns_service_types: $mdns_types, cups_settings: $cups_settings, cups_log: $cups_log}}')"
+        mdns_service_types: $mdns_types, cups_settings: $cups_settings, cups_log: $cups_log,
+        updates: $updates}}')"
 
-for _ in $(seq 1 10); do
-    if curl -s -f -o /dev/null -X POST \
-        -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" \
-        -H "Content-Type: application/json" \
-        -d "${payload}" \
-        "http://supervisor/core/api/states/${ENTITY}"; then
-        exit 0
-    fi
-    sleep 30
+printf '%s' "${payload}" > "${SELFTEST_RESULT}"
+
+for _ in $(seq 1 5); do
+    publish_selftest && exit 0
+    sleep 20
 done
-bashio::log.warning "Could not publish ${ENTITY} to Home Assistant"
+bashio::log.warning "Could not publish ${SELFTEST_ENTITY} to Home Assistant"

@@ -10,3 +10,23 @@ configuration:
       Optionaler fester Bonjour-Hostname. Drucker werden als
       „<Drucker> @ <Hostname>“ angekündigt. Setzen, um den Namen zu behalten,
       den AirPrint-Geräte schon kennen, etwa nach dem Umzug von einer anderen CUPS-App.
+  package_updates:
+    name: Paket-Updates
+    description: >-
+      Debian-Paket-Updates (CUPS, Treiber, Bibliotheken) einmal täglich
+      installieren und den letzten Stand behalten, der den Selbsttest bestanden
+      hat. Aus: Nach dem nächsten Neustart läuft genau der Paketstand des Images.
+  update_time:
+    name: Update-Zeit
+    description: >-
+      Wann Paket-Update und Selbsttest täglich laufen (HH:MM, 00:00 bis 22:59).
+      Wurden Pakete aktualisiert, startet CUPS für ein paar Sekunden neu.
+  notify_service:
+    name: Push-Benachrichtigungsdienst
+    description: >-
+      Optional, zum Beispiel notify.mobile_app_mein_handy. Probleme, Rückfälle und
+      deren Ergebnis erscheinen immer als Benachrichtigung in Home Assistant und
+      gehen zusätzlich hierhin.
+  notify_title:
+    name: Titel der Benachrichtigungen
+    description: Optionaler Titel der Benachrichtigungen, ab Werk HA-Cups-Print.

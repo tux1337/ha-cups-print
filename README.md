@@ -52,14 +52,16 @@ flowchart LR
 - 🖨️ **AirPrint and IPP** for iOS, iPadOS, macOS, Windows and Android, without any client driver
 - 🧰 **Broad free driver set**: HPLIP/hpcups, Gutenprint, foo2zjs, SpliX, brlaser, Epson ESC/P-R,
   the OpenPrinting PPDs and everything in `printer-driver-all`; driverless IPP Everywhere printers need nothing
-- ✅ **Self-test after every start** that renders a test page through each queue's driver into a
-  temporary file, so nothing is printed, and reports the result as `sensor.cups_selftest`
+- 🔄 **Updates itself**: Debian package updates (CUPS, drivers, libraries) every night, and when an
+  update breaks something, an automatic rollback to the **last good state**, not to an old image
+- ✅ **Self-test** every day and at every start: a test page renders through each queue's driver into
+  a temporary file, so nothing is printed; the result is `sensor.cups_selftest`
+- 🩺 **Watchdog** switched on by the app itself, notifications in Home Assistant and optionally as a push
 - 💾 **Printers survive updates**: queues, PPDs and certificates live in the app's own folder and are
   part of your Home Assistant backups
 - 🔒 **No secrets in the image**: the administrator password is an app option, and without it the
   administration stays locked
-- 📌 **Pinned base image** (Debian 13), with current security updates applied on every new version
-- 🩺 **Watchdog** and a **blueprint** for a nightly check with alerts
+- 📌 **Pinned base image** (Debian 13); new versions arrive as reviewed app updates
 - 🔌 Network printers (socket, LPD, IPP) and USB printers
 
 ## Installation
@@ -84,67 +86,38 @@ Windows adds it as `http://<home-assistant-ip>:631/printers/<queue-name>`.
 |---|---|---|
 | `admin_password` | *(empty)* | Password of the CUPS administrator `print`. Empty locks the administration pages. |
 | `mdns_hostname` | *(container name)* | Fixed Bonjour host name. Printers are announced as `<printer> @ <host name>`. Set it to keep the name that AirPrint devices already know. |
+| `package_updates` | on | Daily Debian package updates with rollback to the last good state. Off: after the next restart the app runs exactly the packages of its image. |
+| `update_time` | `03:00` | When the daily update and self-test run (00:00 to 22:59). |
+| `notify_service` | *(empty)* | Optional push target for notifications, for example `notify.mobile_app_my_phone`. Notifications always appear in Home Assistant as well. |
+| `notify_title` | `HA-Cups-Print` | Title of the notifications. |
 
-## Self-test
+## Updates, self-test and monitoring
 
-After every start, the app checks every queue without printing anything:
+Everything runs inside the app; after the installation there is nothing to set up.
 
-| Check | |
-|---|---|
-| Scheduler | CUPS is running |
-| Queue | enabled and accepting jobs |
-| Driver | a test page renders through the queue's PPD filters into printer data, written to a temporary file |
-| Bonjour | shared queues are announced; while Avahi runs as a reflector (it then ignores its own host's answers), CUPS is asked for the queue's registered DNS-SD name instead |
-
-The result is published as **`sensor.cups_selftest`**, with the state `ok` or `error`. The attributes
-hold the details for each queue and the CUPS, HPLIP and Debian versions.
-
-## Nightly check and alerts (blueprint)
-
-[![Import the blueprint into my Home Assistant](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ftux1337%2Fha-cups-print%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fcups_selftest.yaml)
-
-The blueprint [`cups_selftest.yaml`](blueprints/automation/cups_selftest.yaml) turns the self-test into
-a daily check:
-
-| When | What |
-|---|---|
-| restart time (03:00) | restarts the app, which runs the self-test |
-| a result arrives | runs your notification if the result is `error` |
-| check time (03:20) | runs your notification if no result arrived since the restart, for example because the app did not start after an update |
-
-Pick any action as notification and use `{{ message }}` for the text, for example:
-
-```yaml
-action: notify.mobile_app_my_phone
-data:
-  title: Printer
-  message: "{{ message }}"
-```
-
-The trigger and the alert live in Home Assistant on purpose, outside the app: an app that does not
-start cannot report that it did not start.
-
-> [!NOTE]
-> The sensor is set through the REST API. After a restart of Home Assistant it is gone until the app
-> starts again.
-
-## Watchdog
-
-Switch on **Watchdog** on the app's page. The Supervisor then checks port 631 from outside and
-restarts the app when CUPS stops answering or the container stops unexpectedly.
-
-## Updates
-
-Every change to the app gets a new version, and Home Assistant offers it as an update.
-
-| | What happens | If the build fails |
+| | What happens | Set up |
 |---|---|---|
-| **Update** | builds the new image while the old one keeps running, and switches only after success | nothing changes, the old container keeps printing |
-| **Rebuild** | deletes the running image first, then builds | no print server until the build works again |
+| **Package updates** | daily at `update_time`; CUPS restarts for a few seconds when packages changed | automatic |
+| **Self-test** | after every update, every day and at every start; result in `sensor.cups_selftest` | automatic |
+| **Rollback** | an update that fails the self-test is undone, updates pause for 7 days, you get notified | automatic |
+| **Watchdog** | the Supervisor restarts the app when port 631 stops answering | automatic: the app switches it on at its first start |
+| **Notifications** | in Home Assistant, plus a push via `notify_service` | the option, optional |
+| **Guard** | restarts the app and notifies you when no self-test result arrives for 26 hours, because an app that does not run cannot report it | [blueprint](blueprints/automation/cups_selftest.yaml), by hand, optional |
+
+[![Import the guard blueprint into my Home Assistant](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ftux1337%2Fha-cups-print%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fcups_selftest.yaml)
+
+In detail:
+
+- [**Updates and rollback**](docs/updates.md): how package updates and app versions work, the last
+  good state, and what happens when an update breaks something
+- [**Monitoring**](docs/monitoring.md): who notices which failure, the self-test and its attributes,
+  notifications and the guard
+- [**Maintaining the repository**](docs/maintaining.md): base image and Dependabot, releases, testing
+  the rollback on a device
 
 > [!IMPORTANT]
-> Update through **Update**, never through **Rebuild**. Tick **Create backup** first: a backup of a
-> locally built app contains its image, so restoring it brings back exactly the previous state.
+> Install new app versions with **Update**, never with **Rebuild**: Rebuild deletes the running image
+> first. Tick **Create backup**; restoring only this app brings back exactly the previous version.
 
 ## Drivers
 

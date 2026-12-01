@@ -1,11 +1,13 @@
 blueprint:
-  name: HA-Cups-Print - nightly restart and self-test alerts
+  name: HA-Cups-Print - guard for the self-test
   description: >-
-    Restarts the CUPS print server app every night, which also runs its
-    self-test, and runs your notification when the self-test reports a
-    problem, or when no result has arrived by the check time, for example
-    because the app did not start after an update. The text of the alert is
-    available to your notification as `{{ message }}`.
+    The app checks and updates itself: a daily self-test, package updates with
+    a rollback to the last good state, and notifications. What it cannot report
+    is that it does not run at all. This guard watches the self-test from
+    outside: when no result has arrived for the given number of hours, it
+    restarts the app once, and runs your notification when that did not help.
+    It acts at most every 6 hours. The text of the alert is available to your
+    notification as `{{ message }}`.
   domain: automation
   source_url: https://github.com/tux1337/ha-cups-print/blob/main/blueprints/automation/cups_selftest.yaml
   input:
@@ -15,75 +17,58 @@ blueprint:
       default: 5c7d2ea6_cups
       selector:
         text: {}
-    restart_time:
-      name: Restart time
-      default: "03:00:00"
-      selector:
-        time: {}
-    check_time:
-      name: Check time
+    max_age:
+      name: Maximum age of the self-test result
       description: >-
-        Later the same night. By then the app must have reported a self-test
-        result, otherwise you are notified.
-      default: "03:20:00"
+        The app runs its self-test once a day, so a little more than 24 hours
+        means a run was missed.
+      default: 26
       selector:
-        time: {}
+        number:
+          min: 2
+          max: 72
+          unit_of_measurement: h
     notify:
       name: Notification
-      description: What to do on a problem. Use `{{ message }}` for the text.
+      description: What to do when the restart did not help. Use `{{ message }}` for the text.
       selector:
         action: {}
 
-mode: queued
+mode: single
 
 triggers:
-  - trigger: time
-    at: !input restart_time
-    id: restart
-  - trigger: time
-    at: !input check_time
-    id: check
-  - trigger: state
-    entity_id: sensor.cups_selftest
-    attribute: checked_at
-    id: result
+  - trigger: time_pattern
+    minutes: "/30"
 
 variables:
   app: !input app
-  restart_time: !input restart_time
-  checked_at: "{{ state_attr('sensor.cups_selftest', 'checked_at') }}"
+  max_age: !input max_age
   message: >-
-    {% if trigger.id == 'check' %}No CUPS self-test result since the restart at
-    {{ restart_time }}. Is the app running?{% else %}CUPS self-test:
-    {{ state_attr('sensor.cups_selftest', 'problems') }}{% endif %}
+    HA-Cups-Print has not reported a self-test result for more than
+    {{ max_age }} hours, and restarting the app did not help.
 
 conditions:
-  - condition: or
-    conditions:
-      - condition: trigger
-        id: restart
-      - condition: and
-        conditions:
-          - condition: trigger
-            id: result
-          - condition: state
-            entity_id: sensor.cups_selftest
-            state: error
-      - condition: and
-        conditions:
-          - condition: trigger
-            id: check
-          - condition: template
-            value_template: >-
-              {{ checked_at is none or as_datetime(checked_at) < today_at(restart_time) }}
+  - condition: template
+    value_template: >-
+      {% set checked = state_attr('sensor.cups_selftest', 'checked_at') %}
+      {{ checked is none
+         or (now() - as_datetime(checked)).total_seconds() > max_age * 3600 }}
+  - condition: template
+    value_template: >-
+      {% set last = this.attributes.last_triggered %}
+      {{ last is none or (now() - last).total_seconds() > 6 * 3600 }}
 
 actions:
-  - choose:
-      - conditions:
-          - condition: trigger
-            id: restart
-        sequence:
-          - action: hassio.app_restart
-            data:
-              app: "{{ app }}"
-    default: !input notify
+  - action: hassio.app_restart
+    data:
+      app: "{{ app }}"
+  - wait_template: >-
+      {% set checked = state_attr('sensor.cups_selftest', 'checked_at') %}
+      {{ checked is not none
+         and (now() - as_datetime(checked)).total_seconds() < 3600 }}
+    timeout: "00:30:00"
+    continue_on_timeout: true
+  - if:
+      - condition: template
+        value_template: "{{ not wait.completed }}"
+    then: !input notify

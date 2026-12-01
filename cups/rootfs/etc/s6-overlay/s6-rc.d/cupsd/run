@@ -4,8 +4,4 @@ until [ -S /run/avahi-daemon/socket ]; do
     sleep 1
 done
 bashio::log.info "Starting CUPS"
-
-# The self-test waits for the scheduler itself and never blocks or stops CUPS.
-/usr/local/bin/cups-selftest &
-
 exec cupsd -f

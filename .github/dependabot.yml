@@ -1,0 +1,10 @@
+# Only the pinned base image of the app. Dependabot opens a pull request when
+# ghcr.io/hassio-addons/debian-base has a new version; nothing else runs here.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /cups
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "Base image:"

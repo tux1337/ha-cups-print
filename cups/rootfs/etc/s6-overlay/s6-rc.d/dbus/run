@@ -1,4 +1,7 @@
 #!/usr/bin/with-contenv bashio
 # shellcheck shell=bash
+# A socket left over from a previous run (for example after a restart by the
+# updater) would keep the new daemon from binding.
+rm -f /run/dbus/system_bus_socket
 bashio::log.info "Starting D-Bus"
 exec dbus-daemon --system --nofork --nopidfile

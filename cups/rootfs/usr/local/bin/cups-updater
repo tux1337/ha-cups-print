@@ -1,0 +1,351 @@
+#!/usr/bin/with-contenv bashio
+# shellcheck shell=bash
+# Maintenance service of HA-Cups-Print, supervised by s6 next to CUPS.
+#
+#   At every start:
+#     - switches the Supervisor watchdog on, once, at the very first start
+#     - restores the last known good package state from the local package store
+#     - runs the self-test
+#   Once a day at update_time:
+#     - installs Debian package updates (within the Debian release of the image)
+#     - restarts D-Bus, Avahi and CUPS and runs the self-test
+#     - self-test ok: the new state becomes the last known good state
+#     - self-test failed: updates pause for 7 days and the app restarts itself;
+#       the fresh container gets the last known good state back
+#   Every minute:
+#     - publishes the self-test result again when Home Assistant lost it
+#
+# Files in the app's config folder (/addon_configs/<id>_cups) trigger a run by hand:
+#   run-update-now   run the daily update and self-test now
+#   test-rollback    pretend that an update broke the self-test (no packages change)
+
+# bashio switches on errexit, nounset and pipefail; this script handles failures itself.
+set +o errexit +o errtrace +o nounset +o pipefail
+shopt -u inherit_errexit 2> /dev/null
+# shellcheck source=/dev/null
+source /usr/local/lib/ha-cups-print/common.sh
+
+readonly STATE_DIR=/data/updater
+readonly GOOD_DIR="${STATE_DIR}/good"
+readonly ARCHIVES="${STATE_DIR}/archives"
+readonly LISTS="${STATE_DIR}/lists"
+readonly STATE_FILE="${STATE_DIR}/state.json"
+readonly IMAGE_LIST=/usr/local/share/ha-cups-print/image.list
+readonly PAUSE_DAYS=7
+readonly TRIGGER_RUN=/config/run-update-now
+readonly TRIGGER_TEST=/config/test-rollback
+# Packages are cached in /data, so the last good state can be restored without
+# network. /etc/cups is the persistent printer configuration: packages never
+# write there, an update keeps the user's files untouched.
+readonly APT_OPTIONS=(
+    -o "Dir::Cache::archives=${ARCHIVES}"
+    -o "Dir::State::Lists=${LISTS}"
+    -o "Dpkg::Options::=--force-confold"
+    -o "Dpkg::Options::=--path-exclude=/etc/cups/*"
+)
+
+mkdir -p "${GOOD_DIR}" "${ARCHIVES}/partial" "${LISTS}/partial"
+
+# ---------------------------------------------------------------------------
+# State in /data/updater/state.json
+
+state_get() {
+    jq -r --arg k "$1" '.[$k] // empty | tostring' "${STATE_FILE}" 2> /dev/null
+}
+
+# state_set key json-value
+state_set() {
+    local current
+    current="$(cat "${STATE_FILE}" 2> /dev/null)"
+    [ -n "${current}" ] || current='{}'
+    jq -c --arg k "$1" --argjson v "$2" '.[$k] = $v' <<< "${current}" > "${STATE_FILE}.tmp" \
+        && mv "${STATE_FILE}.tmp" "${STATE_FILE}"
+}
+
+state_del() {
+    local current
+    current="$(cat "${STATE_FILE}" 2> /dev/null)"
+    [ -n "${current}" ] || return 0
+    jq -c --arg k "$1" 'del(.[$k])' <<< "${current}" > "${STATE_FILE}.tmp" \
+        && mv "${STATE_FILE}.tmp" "${STATE_FILE}"
+}
+
+json_string() {
+    jq -Rn --arg s "$1" '$s'
+}
+
+# ---------------------------------------------------------------------------
+# Packages
+
+installed_list() {
+    dpkg-query -W -f='${Package} ${Version}\n' | sort -k1,1
+}
+
+# "package version" for every package that differs from the image.
+delta_to_image() {
+    installed_list | awk 'NR == FNR { image[$1] = $2; next } image[$1] != $2' "${IMAGE_LIST}" -
+}
+
+# changes_between before-list after-list -> "package old -> new" lines
+changes_between() {
+    awk 'NR == FNR { old[$1] = $2; next }
+         !($1 in old) { print $1 " (new) -> " $2; next }
+         old[$1] != $2 { print $1 " " old[$1] " -> " $2 }' "$1" "$2"
+}
+
+# Install the stored packages of the last good state that are not installed yet.
+# Returns 0 when packages were installed, 1 when there was nothing to do, 2 on failure.
+restore_good() {
+    local deb pkg ver current needed=()
+    for deb in "${GOOD_DIR}"/*.deb; do
+        [ -e "${deb}" ] || continue
+        pkg="$(dpkg-deb -f "${deb}" Package)"
+        ver="$(dpkg-deb -f "${deb}" Version)"
+        current="$(dpkg-query -W -f='${Version}' "${pkg}" 2> /dev/null)"
+        [ "${current}" = "${ver}" ] || needed+=("${deb}")
+    done
+    [ "${#needed[@]}" -gt 0 ] || return 1
+    bashio::log.info "Restoring the last good state: ${#needed[@]} packages"
+    if timeout 1800 dpkg -i --force-confold '--path-exclude=/etc/cups/*' "${needed[@]}" \
+        > "${STATE_DIR}/restore.log" 2>&1; then
+        return 0
+    fi
+    bashio::log.error "Restoring the last good state failed, see ${STATE_DIR}/restore.log"
+    return 2
+}
+
+# Keep the package files of the current state as the last good state.
+save_good() {
+    local pkg ver deb missing=0 newdir="${GOOD_DIR}.new"
+    rm -rf "${newdir}"
+    mkdir -p "${newdir}"
+    while read -r pkg ver; do
+        deb="$(ls "${ARCHIVES}/${pkg}_${ver//:/%3a}_"*.deb \
+            "${GOOD_DIR}/${pkg}_${ver//:/%3a}_"*.deb 2> /dev/null | head -n 1)"
+        if [ -n "${deb}" ]; then
+            cp -p "${deb}" "${newdir}/"
+        else
+            missing=$((missing + 1))
+            bashio::log.warning "No package file for ${pkg} ${ver}, it cannot be restored"
+        fi
+    done < <(delta_to_image)
+    rm -rf "${GOOD_DIR}"
+    mv "${newdir}" "${GOOD_DIR}"
+    rm -f "${ARCHIVES}"/*.deb
+    state_set good_packages "$(find "${GOOD_DIR}" -name '*.deb' | wc -l)"
+    state_set good_missing "${missing}"
+    state_set good_since "$(json_string "$(date -Iseconds)")"
+}
+
+# ---------------------------------------------------------------------------
+# Services and self-test
+
+s6svc() {
+    if [ -x /command/s6-svc ]; then /command/s6-svc "$@"; else s6-svc "$@"; fi
+}
+
+wait_for_cups() {
+    for _ in $(seq 1 120); do
+        lpstat -r 2> /dev/null | grep -q "is running" && return 0
+        sleep 1
+    done
+    return 1
+}
+
+restart_services() {
+    bashio::log.info "Restarting D-Bus, Avahi and CUPS to load the updated packages"
+    s6svc -r /run/service/dbus
+    sleep 3
+    s6svc -r /run/service/avahi
+    sleep 3
+    s6svc -r /run/service/cupsd
+    sleep 3
+    wait_for_cups || bashio::log.warning "CUPS did not come back within two minutes"
+}
+
+# run_selftest [simulate-failure] -> prints only "ok" or "error". The self-test's
+# own log lines go to stderr, which is the app log as well; on stdout they would
+# end up in the caller's $(...) and no result would ever read "ok".
+run_selftest() {
+    local started state
+    started="$(date +%s)"
+    SELFTEST_FORCE_FAIL="${1:-0}" /usr/local/bin/cups-selftest >&2
+    # A self-test that died before writing would leave the previous result behind.
+    if [ "$(stat -c %Y "${SELFTEST_RESULT}" 2> /dev/null || echo 0)" -lt "${started}" ]; then
+        echo error
+        return
+    fi
+    state="$(jq -r '.state // empty' "${SELFTEST_RESULT}" 2> /dev/null)"
+    echo "${state:-error}"
+}
+
+problems_of_last_selftest() {
+    jq -r '.attributes.problems // ""' "${SELFTEST_RESULT}" 2> /dev/null
+}
+
+# ---------------------------------------------------------------------------
+# Daily run
+
+daily_run() {
+    local simulate=0 upgrade_rc=0 changes count result until_epoch
+    if [ -e "${TRIGGER_TEST}" ]; then
+        rm -f "${TRIGGER_TEST}"
+        simulate=1
+    fi
+    state_set last_run "$(json_string "$(date -Iseconds)")"
+
+    if [ "$(option package_updates)" = "false" ]; then
+        state_set last_result '"package updates switched off"'
+        run_selftest > /dev/null
+        return
+    fi
+
+    if [ "${simulate}" -eq 1 ]; then
+        bashio::log.warning "Rollback test: pretending that an update broke the self-test"
+        changes="(rollback test, no package changed)"
+    else
+        until_epoch="$(state_get paused_until_epoch)"
+        if [ -n "${until_epoch}" ] && [ "$(date +%s)" -lt "${until_epoch}" ]; then
+            bashio::log.info "Package updates are paused until $(state_get paused_until)"
+            state_set last_result '"paused after a failed update"'
+            run_selftest > /dev/null
+            return
+        fi
+        state_del paused_until_epoch
+        state_del paused_until
+
+        installed_list > "${STATE_DIR}/before.list"
+        bashio::log.info "Looking for package updates"
+        if ! timeout 900 apt-get -q "${APT_OPTIONS[@]}" update > "${STATE_DIR}/apt.log" 2>&1; then
+            bashio::log.warning "Package lists could not be loaded, see ${STATE_DIR}/apt.log"
+            state_set last_result '"package lists could not be loaded"'
+            run_selftest > /dev/null
+            return
+        fi
+        timeout 2700 apt-get -q -y "${APT_OPTIONS[@]}" --with-new-pkgs upgrade \
+            >> "${STATE_DIR}/apt.log" 2>&1
+        upgrade_rc=$?
+        installed_list > "${STATE_DIR}/after.list"
+        changes="$(changes_between "${STATE_DIR}/before.list" "${STATE_DIR}/after.list")"
+        if [ -z "${changes}" ]; then
+            if [ "${upgrade_rc}" -eq 0 ]; then
+                bashio::log.info "No package updates"
+                state_set last_result '"no updates"'
+            else
+                bashio::log.warning "apt-get upgrade failed without changing anything, see ${STATE_DIR}/apt.log"
+                state_set last_result '"update failed without changes"'
+            fi
+            run_selftest > /dev/null
+            return
+        fi
+        count="$(grep -c . <<< "${changes}")"
+        bashio::log.info "Updated ${count} packages:"$'\n'"${changes}"
+    fi
+
+    restart_services
+    result="$(run_selftest "${simulate}")"
+    state_set last_changes "$(jq -Rs 'split("\n") | map(select(length > 0))' <<< "${changes}")"
+
+    if [ "${result}" = "ok" ] && [ "${upgrade_rc}" -eq 0 ]; then
+        save_good
+        state_set last_result "$(json_string "updated ${count} packages")"
+        bashio::log.info "Self-test ok, this is the new last good state"
+        return
+    fi
+
+    # The update broke something: pause updates and go back to the last good
+    # state by restarting the app. The Supervisor creates a fresh container from
+    # the image, and the start restores the stored packages of the good state.
+    if [ "${simulate}" -eq 1 ]; then
+        state_set last_result '"rollback test"'
+        notify "Rollback test: going back to the last good state. Nothing was changed."
+    else
+        local reason
+        if [ "${upgrade_rc}" -ne 0 ]; then
+            reason="the package update did not finish (see ${STATE_DIR}/apt.log)"
+        else
+            reason="the self-test failed after the update: $(problems_of_last_selftest)"
+        fi
+        state_set paused_until_epoch "$(( $(date +%s) + PAUSE_DAYS * 86400 ))"
+        state_set paused_until "$(json_string "$(date -d "+${PAUSE_DAYS} days" -Iseconds)")"
+        state_set last_result "$(json_string "rolled back: ${reason}")"
+        notify "Package update rolled back: ${reason}. Going back to the last good state; updates pause for ${PAUSE_DAYS} days."
+    fi
+    state_set rollback_pending "$(json_string "$(date -Iseconds)")"
+    bashio::log.error "Self-test failed after the update, restarting the app to roll back"
+    if ! supervisor_post /addons/self/restart '{}'; then
+        bashio::log.error "The app could not restart itself"
+        notify "The app could not restart itself to roll back. Please restart it on the app page."
+        state_del rollback_pending
+        return
+    fi
+    sleep 600
+}
+
+# ---------------------------------------------------------------------------
+# Start
+
+if [ ! -e "${STATE_DIR}/watchdog-enabled" ]; then
+    if supervisor_post /addons/self/options '{"watchdog": true}'; then
+        touch "${STATE_DIR}/watchdog-enabled"
+        bashio::log.info "Switched the Supervisor watchdog on (once; you can switch it off on the app page)"
+    else
+        bashio::log.warning "Could not switch the Supervisor watchdog on"
+    fi
+fi
+
+wait_for_cups || bashio::log.warning "CUPS is not running yet"
+
+if [ "$(option package_updates)" != "false" ]; then
+    restore_good
+    case $? in
+        0)
+            restart_services
+            ;;
+        2)
+            notify "Restoring the last good package state failed; the app runs with the packages of its image."
+            state_set last_result '"restoring the last good state failed"'
+            ;;
+    esac
+fi
+
+result="$(run_selftest)"
+if [ -n "$(state_get rollback_pending)" ]; then
+    state_del rollback_pending
+    if [ "${result}" = "ok" ]; then
+        notify "Back on the last good state. The self-test is ok."
+    else
+        notify "Back on the last good state, but the self-test still fails: $(problems_of_last_selftest)"
+    fi
+fi
+
+# ---------------------------------------------------------------------------
+# Loop
+
+while true; do
+    sleep 60
+
+    # States set through the REST API are gone after a restart of Home Assistant.
+    if [ "$(supervisor_status "/core/api/states/${SELFTEST_ENTITY}")" = "404" ]; then
+        publish_selftest && bashio::log.info "Published the self-test result again"
+    fi
+
+    if [ -e "${TRIGGER_RUN}" ] || [ -e "${TRIGGER_TEST}" ]; then
+        rm -f "${TRIGGER_RUN}"
+        daily_run
+        continue
+    fi
+
+    due="$(option update_time)"
+    due="${due:-03:00}"
+    now_minute=$((10#$(date +%H) * 60 + 10#$(date +%M)))
+    due_minute=$((10#${due%%:*} * 60 + 10#${due##*:}))
+    today="$(date +%F)"
+    # Only within the hour after update_time: a start during the day waits for the night.
+    if [ "$(state_get last_run_day)" != "${today}" ] \
+        && [ "${now_minute}" -ge "${due_minute}" ] \
+        && [ "${now_minute}" -lt $((due_minute + 60)) ]; then
+        state_set last_run_day "$(json_string "${today}")"
+        daily_run
+    fi
+done
