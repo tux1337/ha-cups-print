@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#41BDF5"/>
+      <stop offset="1" stop-color="#038FC7"/>
+    </linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E3EEF5"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#bg)"/>
+  <!-- signal waves: printing over the network -->
+  <g fill="none" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" opacity="0.9">
+    <path d="M150 44 a34 34 0 0 1 34 34"/>
+    <path d="M150 20 a58 58 0 0 1 58 58" opacity="0.6"/>
+  </g>
+  <!-- paper going in -->
+  <rect x="78" y="40" width="72" height="62" rx="6" fill="#FFFFFF"/>
+  <!-- printer body -->
+  <rect x="40" y="92" width="176" height="86" rx="20" fill="url(#body)"/>
+  <rect x="40" y="92" width="176" height="86" rx="20" fill="none" stroke="#0B6F99" stroke-width="4" opacity="0.25"/>
+  <circle cx="186" cy="118" r="7" fill="#4CAF50"/>
+  <rect x="62" y="113" width="52" height="8" rx="4" fill="#9FB8C8"/>
+  <!-- output slot and printed page -->
+  <rect x="62" y="150" width="132" height="12" rx="6" fill="#0B6F99" opacity="0.35"/>
+  <path d="M74 156 h108 v60 a8 8 0 0 1 -8 8 h-92 a8 8 0 0 1 -8 -8 z" fill="#FFFFFF"/>
+  <g stroke="#41BDF5" stroke-width="7" stroke-linecap="round">
+    <line x1="92" y1="180" x2="164" y2="180"/>
+    <line x1="92" y1="198" x2="146" y2="198"/>
+  </g>
+</svg>

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="500" height="200" viewBox="0 0 500 200">
+  <image href="icon.svg" xlink:href="icon.svg" x="10" y="20" width="160" height="160"/>
+  <text x="192" y="104" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="78" font-weight="700" fill="#038FC7" letter-spacing="2">CUPS</text>
+  <text x="196" y="150" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="24.5" fill="#5E7F94">print server · AirPrint</text>
+</svg>
