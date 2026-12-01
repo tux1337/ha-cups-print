@@ -69,6 +69,7 @@ flowchart LR
 - 🔒 **No secrets in the image**: the administrator password is an app option, and without it the
   administration stays locked
 - 📌 **Pinned base image** (Debian 13), with current security updates applied on every new version
+- 🩺 **Watchdog** and a **blueprint** for a nightly check with alerts
 - 🔌 Network printers (socket, LPD, IPP) and USB printers
 
 ### Installation
@@ -106,39 +107,41 @@ After every start, the app checks every queue without printing anything:
 | Bonjour | shared queues are announced; while Avahi runs as a reflector (it then ignores its own host's answers), CUPS is asked for the queue's registered DNS-SD name instead |
 
 The result is published as **`sensor.cups_selftest`**, with the state `ok` or `error`. The attributes
-hold the details for each queue and the CUPS, HPLIP and Debian versions. Restart the app every night
-and you get a daily check, with a notification when it fails:
+hold the details for each queue and the CUPS, HPLIP and Debian versions.
+
+### Nightly check and alerts (blueprint)
+
+[![Import the blueprint into my Home Assistant](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ftux1337%2Fha-apps%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fcups_selftest.yaml)
+
+The blueprint [`cups_selftest.yaml`](blueprints/automation/cups_selftest.yaml) turns the self-test into
+a daily check:
+
+| When | What |
+|---|---|
+| restart time (03:00) | restarts the app, which runs the self-test |
+| a result arrives | runs your notification if the result is `error` |
+| check time (03:20) | runs your notification if no result arrived since the restart, for example because the app did not start after an update |
+
+Pick any action as notification and use `{{ message }}` for the text, for example:
 
 ```yaml
-automation:
-  - alias: CUPS nightly restart
-    triggers:
-      - trigger: time
-        at: "03:00:00"
-    actions:
-      - action: hassio.app_restart
-        data:
-          app: 90aeb281_cups
-
-  - alias: CUPS self-test failed
-    triggers:
-      - trigger: state
-        entity_id: sensor.cups_selftest
-        attribute: checked_at
-    conditions:
-      - condition: state
-        entity_id: sensor.cups_selftest
-        state: error
-    actions:
-      - action: notify.notify
-        data:
-          title: Printer problem
-          message: "{{ state_attr('sensor.cups_selftest', 'problems') }}"
+action: notify.mobile_app_my_phone
+data:
+  title: Printer
+  message: "{{ message }}"
 ```
+
+The trigger and the alert live in Home Assistant on purpose, outside the app: an app that does not
+start cannot report that it did not start.
 
 > [!NOTE]
 > The sensor is set through the REST API. After a restart of Home Assistant it is gone until the app
 > starts again.
+
+### Watchdog
+
+Switch on **Watchdog** on the app's page. The Supervisor then checks port 631 from outside and
+restarts the app when CUPS stops answering or the container stops unexpectedly.
 
 ### Updates
 

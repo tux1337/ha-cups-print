@@ -1,0 +1,89 @@
+blueprint:
+  name: CUPS print server - nightly restart and self-test alerts
+  description: >-
+    Restarts the CUPS print server app every night, which also runs its
+    self-test, and runs your notification when the self-test reports a
+    problem, or when no result has arrived by the check time, for example
+    because the app did not start after an update. The text of the alert is
+    available to your notification as `{{ message }}`.
+  domain: automation
+  source_url: https://github.com/tux1337/ha-apps/blob/main/blueprints/automation/cups_selftest.yaml
+  input:
+    app:
+      name: App
+      description: Slug of the CUPS print server app.
+      default: 90aeb281_cups
+      selector:
+        text: {}
+    restart_time:
+      name: Restart time
+      default: "03:00:00"
+      selector:
+        time: {}
+    check_time:
+      name: Check time
+      description: >-
+        Later the same night. By then the app must have reported a self-test
+        result, otherwise you are notified.
+      default: "03:20:00"
+      selector:
+        time: {}
+    notify:
+      name: Notification
+      description: What to do on a problem. Use `{{ message }}` for the text.
+      selector:
+        action: {}
+
+mode: queued
+
+triggers:
+  - trigger: time
+    at: !input restart_time
+    id: restart
+  - trigger: time
+    at: !input check_time
+    id: check
+  - trigger: state
+    entity_id: sensor.cups_selftest
+    attribute: checked_at
+    id: result
+
+variables:
+  app: !input app
+  restart_time: !input restart_time
+  checked_at: "{{ state_attr('sensor.cups_selftest', 'checked_at') }}"
+  message: >-
+    {% if trigger.id == 'check' %}No CUPS self-test result since the restart at
+    {{ restart_time }}. Is the app running?{% else %}CUPS self-test:
+    {{ state_attr('sensor.cups_selftest', 'problems') }}{% endif %}
+
+conditions:
+  - condition: or
+    conditions:
+      - condition: trigger
+        id: restart
+      - condition: and
+        conditions:
+          - condition: trigger
+            id: result
+          - condition: state
+            entity_id: sensor.cups_selftest
+            state: error
+      - condition: and
+        conditions:
+          - condition: trigger
+            id: check
+          - condition: template
+            value_template: >-
+              {{ checked_at is none or as_datetime(checked_at) < today_at(restart_time) }}
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: restart
+        sequence:
+          - action: hassio.app_restart
+            data:
+              app: "{{ app }}"
+    default: !input notify

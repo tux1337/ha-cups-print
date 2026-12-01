@@ -32,11 +32,17 @@ runs, the queue is enabled and accepts jobs, a test page renders through the
 queue's driver into a temporary file, and shared queues are announced via
 Bonjour. While Avahi runs as a reflector it ignores answers from its own host,
 so the test then asks CUPS for the queue's registered DNS-SD name instead. The result is published as `sensor.cups_selftest` (`ok` or `error`,
-details in the attributes). Restart the app daily, for example with an
-automation, to run the check every day; alert on the state `error`.
+details in the attributes). For a daily check with alerts, import the blueprint
+`blueprints/automation/cups_selftest.yaml` from the repository: it restarts the
+app every night and notifies you on `error` or when no result arrives.
 
 The sensor is set through the REST API and is not restored after a Home
 Assistant restart; it reappears with the next start of the app.
+
+## Watchdog
+
+Switch on **Watchdog** on this page: the Supervisor then restarts the app when
+port 631 stops answering or the container stops unexpectedly.
 
 ## Updates
 
